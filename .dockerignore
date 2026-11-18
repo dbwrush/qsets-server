@@ -1,0 +1,9 @@
+target
+.git
+.github
+.env
+.env.*
+qsets
+backups
+node_modules
+tests

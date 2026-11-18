@@ -1,0 +1,83 @@
+# QSets: the app, its PostgreSQL database and a daily database backup.
+#
+#   cp deploy/.env.example .env      # then edit it
+#   docker compose up -d
+#
+# The app listens on 127.0.0.1:3000 for a reverse proxy. If you have none, add the bundled
+# Caddy (automatic HTTPS) with:  docker compose --profile caddy up -d
+# See deploy/MIGRATION.md for moving the existing database and for updates.
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: qsets
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: qsets
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qsets -d qsets"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    image: ${QSETS_IMAGE:-ghcr.io/dbwrush/qsets-server:latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://qsets:${POSTGRES_PASSWORD}@db:5432/qsets
+      APP_ENV: production
+      BIND_ADDR: 0.0.0.0:3000
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  # Writes a compressed dump every day and keeps the last 14 in ./backups.
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: qsets
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: qsets
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          f=/backups/qsets-$$(date +%Y%m%d-%H%M).sql.gz
+          pg_dump --no-owner --no-privileges --clean --if-exists | gzip > "$$f" && chmod 600 "$$f"
+          ls -1t /backups/qsets-*.sql.gz | tail -n +15 | xargs -r rm --
+          sleep 86400
+        done
+
+  caddy:
+    profiles: ["caddy"]
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:
