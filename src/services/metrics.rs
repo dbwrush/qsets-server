@@ -9,6 +9,9 @@ use std::{
     time::Duration,
 };
 
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
 use sqlx::PgPool;
 use sysinfo::{Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -147,6 +150,82 @@ async fn store(pool: &PgPool, reading: Reading, activity: &Activity) -> Result<(
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// How far back a stats graph reaches.
+#[derive(Debug, Clone, Copy)]
+pub enum Range {
+    Day,
+    Week,
+    Month,
+}
+
+impl Range {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "24h" => Some(Self::Day),
+            "7d" => Some(Self::Week),
+            "30d" => Some(Self::Month),
+            _ => None,
+        }
+    }
+
+    /// `(hours covered, seconds per graph point)`, chosen to give about 300 points.
+    fn span(self) -> (i32, i32) {
+        match self {
+            Self::Day => (24, 5 * 60),
+            Self::Week => (7 * 24, 30 * 60),
+            Self::Month => (30 * 24, 2 * 60 * 60),
+        }
+    }
+}
+
+/// The samples falling in one slice of time, summarised.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Point {
+    pub at: DateTime<Utc>,
+    pub cpu_avg: f64,
+    pub cpu_max: f32,
+    pub app_cpu_avg: f64,
+    pub mem_used_bytes: i64,
+    pub mem_total_bytes: i64,
+    pub app_mem_bytes: i64,
+    pub disk_used_bytes: i64,
+    pub disk_total_bytes: i64,
+    pub db_size_bytes: i64,
+    pub visitors_avg: f64,
+    pub visitors_max: i32,
+    pub requests: i64,
+    pub server_errors: i64,
+}
+
+/// Graph points for `range`, oldest first. Times with no samples have no point.
+pub async fn history(pool: &PgPool, range: Range) -> Result<Vec<Point>, sqlx::Error> {
+    let (hours, bucket_seconds) = range.span();
+    sqlx::query_as::<_, Point>(
+        "SELECT date_bin(make_interval(secs => $1), sampled_at, TIMESTAMPTZ '2000-01-01') AS at,
+                AVG(cpu_percent) AS cpu_avg,
+                MAX(cpu_percent) AS cpu_max,
+                AVG(app_cpu_percent) AS app_cpu_avg,
+                AVG(mem_used_bytes)::BIGINT AS mem_used_bytes,
+                MAX(mem_total_bytes) AS mem_total_bytes,
+                MAX(app_mem_bytes) AS app_mem_bytes,
+                MAX(disk_used_bytes) AS disk_used_bytes,
+                MAX(disk_total_bytes) AS disk_total_bytes,
+                MAX(db_size_bytes) AS db_size_bytes,
+                AVG(active_visitors)::FLOAT8 AS visitors_avg,
+                MAX(active_visitors) AS visitors_max,
+                SUM(requests) AS requests,
+                SUM(server_errors) AS server_errors
+         FROM server_metrics
+         WHERE sampled_at >= NOW() - make_interval(hours => $2)
+         GROUP BY 1
+         ORDER BY 1",
+    )
+    .bind(f64::from(bucket_seconds))
+    .bind(hours)
+    .fetch_all(pool)
+    .await
 }
 
 /// Samples the server once a minute for as long as the process runs.

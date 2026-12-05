@@ -10,6 +10,7 @@ use axum_extra::extract::cookie::CookieJar;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
+use crate::services::metrics;
 
 use super::common::{
     db_error, is_foreign_key_violation, is_unique_violation, require_csrf, require_user, Admin,
@@ -58,6 +59,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/users", get(list_users).post(create_user))
         .route("/api/admin/users/:id", put(update_user).delete(delete_user))
         .route("/api/admin/audit", get(list_audit))
+        .route("/api/admin/stats", get(server_stats))
         .route_layer(middleware::from_fn(require_csrf))
         .layer(DefaultBodyLimit::max(MAX_POOL_UPLOAD_BYTES))
         .with_state(state)
@@ -1627,4 +1629,24 @@ async fn list_audit(
         None
     };
     ok(json!({"entries": entries, "next_before": next_before}))
+}
+
+// ── Admin: server stats ──
+
+#[derive(Debug, Deserialize)]
+struct StatsQuery {
+    range: Option<String>,
+}
+
+async fn server_stats(
+    State(state): State<AppState>,
+    _admin: Admin,
+    Query(query): Query<StatsQuery>,
+) -> ApiResult {
+    let range = metrics::Range::parse(query.range.as_deref().unwrap_or("24h"))
+        .ok_or_else(|| ApiError::bad_request("range must be 24h, 7d or 30d"))?;
+    let points = metrics::history(&state.pool, range)
+        .await
+        .map_err(db_error("Failed to load server stats"))?;
+    ok(json!({"points": points}))
 }
