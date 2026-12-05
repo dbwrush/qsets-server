@@ -18,9 +18,9 @@ use super::common::{
 use crate::{
     models::{QuestionPool, Tier, User},
     services::{
-        accounts, audit, auth, metrics,
+        accounts, audit, auth,
         authz::{self, Actor, PoolAccess},
-        generator, pool_types,
+        generator, metrics, pool_types,
         security::ClientMeta,
     },
     state::AppState,
