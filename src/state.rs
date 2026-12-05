@@ -100,6 +100,8 @@ pub struct AppState {
     /// Email-sending requests per destination address, so one inbox cannot be flooded from many
     /// clients.
     pub email_address_limiter: Arc<RateLimiter>,
+    /// Open-API requests per client address.
+    pub public_api_limiter: Arc<RateLimiter>,
     /// Visitor and request counts since the last metrics sample
     pub activity: Arc<Activity>,
 }
@@ -107,6 +109,8 @@ pub struct AppState {
 const EMAIL_WINDOW: Duration = Duration::from_secs(60 * 60);
 const EMAILS_PER_CLIENT: u32 = 10;
 const EMAILS_PER_ADDRESS: u32 = 3;
+pub const PUBLIC_API_WINDOW: Duration = Duration::from_secs(60);
+const PUBLIC_API_REQUESTS: u32 = 60;
 
 impl AppState {
     pub fn new(pool: PgPool, generation_concurrency: usize, trust_proxy: bool) -> Self {
@@ -121,6 +125,7 @@ impl AppState {
             registration_open: true,
             email_client_limiter: Arc::new(RateLimiter::new(EMAILS_PER_CLIENT, EMAIL_WINDOW)),
             email_address_limiter: Arc::new(RateLimiter::new(EMAILS_PER_ADDRESS, EMAIL_WINDOW)),
+            public_api_limiter: Arc::new(RateLimiter::new(PUBLIC_API_REQUESTS, PUBLIC_API_WINDOW)),
             activity: Arc::default(),
         }
     }

@@ -56,6 +56,10 @@
             <label for="upload-file">CSV file</label>
             <input id="upload-file" name="file" type="file" accept=".csv" required />
           </div>
+          <div class="form-group form-wide">
+            <label class="checkbox-label"><input name="api_public" type="checkbox" value="true" /> Available in the public API</label>
+            <small class="form-hint">Anyone can fetch its questions without an account. Public tier only.</small>
+          </div>
           <div class="form-actions"><button type="submit" class="btn-primary">Upload pool</button></div>
         </form>
         <div id="upload-status" role="status"></div>
@@ -189,7 +193,7 @@ Example question text,General,John 1:1,Example answer</code></pre>
   </footer>
 
   <script src="/static/header.js?v=offline-1"></script>
-  <script src="/static/admin.js?v=audit-names-1"></script>
+  <script src="/static/admin.js?v=api-1"></script>
   {% if is_admin %}<script type="module" src="/static/stats.mjs?v=stats-1"></script>{% endif %}
 </body>
 </html>

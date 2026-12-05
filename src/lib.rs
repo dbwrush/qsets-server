@@ -21,7 +21,7 @@ use tower_http::{
 };
 
 use crate::{
-    routes::{accounts, api, pages},
+    routes::{accounts, api, pages, public},
     services::{auth, security},
     state::AppState,
 };
@@ -141,6 +141,7 @@ pub fn app(state: AppState, static_dir: &str) -> Router {
     Router::new()
         .merge(api::router(state.clone()))
         .merge(accounts::router(state.clone()))
+        .merge(public::router(state.clone()))
         .merge(pages::router(state.clone()))
         .merge(service_worker(static_dir))
         .nest("/static", static_files(static_dir))
