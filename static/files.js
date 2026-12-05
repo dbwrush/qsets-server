@@ -1,6 +1,7 @@
 // The "Your files" page: question set files are read and stored in this browser only.
 import { rtfToText } from "./rtf-text.mjs?v=local-1";
 import { parseQuestionSets, dedupeQuestions } from "./rtf-import.mjs?v=local-1";
+import { decodeCsv, parseQuestionCsv } from "./csv-import.mjs?v=local-1";
 import { createStore } from "./local-store.mjs?v=local-1";
 
 const $ = id => document.getElementById(id);
@@ -23,19 +24,25 @@ function el(tag, attrs = {}, ...children) {
   return node;
 }
 
-// RTF is 7-bit text, so Latin-1 keeps every byte intact for the reader.
-const readFile = file => file.arrayBuffer().then(buffer => new TextDecoder("latin1").decode(buffer));
+async function readQuestions(file) {
+  const buffer = await file.arrayBuffer();
+  // RTF is 7-bit text, so Latin-1 keeps every byte intact for the reader.
+  const text = new TextDecoder("latin1").decode(buffer);
+  if (text.trimStart().startsWith("{\\rtf")) return parseQuestionSets(rtfToText(text));
+  if (/\.csv$/iu.test(file.name)) return parseQuestionCsv(decodeCsv(buffer));
+  return null;
+}
 
 async function importFiles(set, files) {
   const notes = [];
   for (const file of files) {
     try {
-      const text = await readFile(file);
-      if (!text.trimStart().startsWith("{\\rtf")) {
-        notes.push(`${file.name}: not an RTF file.`);
+      const parsed = await readQuestions(file);
+      if (!parsed) {
+        notes.push(`${file.name}: not an RTF or CSV file.`);
         continue;
       }
-      const { questions, warnings } = parseQuestionSets(rtfToText(text));
+      const { questions, warnings } = parsed;
       if (!questions.length) {
         notes.push(`${file.name}: no questions found.`);
         continue;
@@ -46,7 +53,7 @@ async function importFiles(set, files) {
       notes.push(`${file.name}: ${error.message}`);
     }
   }
-  say(notes.join(" "), notes.some(note => /not an RTF|no questions|Error/u.test(note)));
+  say(notes.join(" "), notes.some(note => /not an RTF|no questions|missing CSV|never closed|Error/u.test(note)));
   await render();
 }
 
@@ -58,10 +65,10 @@ async function card(set) {
       type: "button", class: "btn-ghost",
       onclick: async () => { await store.removeFile(set.id, file.name); await render(); },
     }, "Remove"))));
-  const input = el("input", { type: "file", accept: ".rtf,application/rtf,text/rtf", multiple: "", id: `file-${set.id}` });
+  const input = el("input", { type: "file", accept: ".rtf,.csv,application/rtf,text/rtf,text/csv", multiple: "", id: `file-${set.id}` });
   input.addEventListener("change", () => importFiles(set, [...input.files]));
   const zone = el("div", { class: "local-drop", tabindex: "-1" },
-    el("label", { for: `file-${set.id}` }, "Choose .rtf files or drop them here"), input);
+    el("label", { for: `file-${set.id}` }, "Choose .rtf or .csv files or drop them here"), input);
   zone.addEventListener("dragover", event => { event.preventDefault(); zone.classList.add("dragging"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("dragging"));
   zone.addEventListener("drop", event => {
