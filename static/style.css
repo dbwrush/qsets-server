@@ -1508,3 +1508,19 @@ button.editor-row-summary:hover { background: var(--accent-tint); }
 }
 .local-drop.dragging { background: var(--accent-tint); }
 .local-drop label { display: block; cursor: pointer; margin-bottom: 0.5rem; }
+
+/* ── Admin: server stats ── */
+#stats-range { width: auto; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+.stat-card { margin: 0; padding: 0.9rem; border: 1px solid var(--rule); border-radius: var(--radius); min-width: 0; }
+.stat-card figcaption { font-weight: 600; }
+.stat-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; margin: 0.35rem 0; padding: 0; list-style: none; font-size: 0.85rem; }
+.stat-legend li::before { content: ""; display: inline-block; width: 0.8em; height: 0.2em; margin-right: 0.35em; vertical-align: middle; background: currentColor; }
+.stat-top, .stat-axis { color: var(--muted); font-size: 0.75rem; }
+.stat-axis { display: flex; justify-content: space-between; }
+.stat-chart { display: block; width: 100%; height: 8.75rem; overflow: visible; }
+.stat-grid-line { stroke: var(--rule); fill: none; vector-effect: non-scaling-stroke; }
+.stat-line { stroke: currentColor; stroke-width: 2; fill: none; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.stat-series-1 { color: var(--accent); }
+.stat-series-2 { color: var(--gold); }
+.stat-series-3 { color: var(--ok); }

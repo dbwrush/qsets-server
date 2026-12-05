@@ -2740,3 +2740,44 @@ async fn pool_type_counts_follow_every_way_the_questions_change(pool: PgPool) {
         "{old}"
     );
 }
+
+#[sqlx::test]
+async fn only_admins_can_read_server_stats(pool: PgPool) {
+    let app = app(&pool);
+    let public = public_tier(&pool).await;
+    let admin = create_user(&pool, "admin", public, true, true).await;
+    let member = create_user(&pool, "member", public, false, false).await;
+    let admin_session = session(&pool, admin).await;
+    let member_session = session(&pool, member).await;
+    // Two samples inside the last day and one older, far enough apart for the widest bucket.
+    sqlx::query(
+        "INSERT INTO server_metrics (sampled_at, cpu_percent, app_cpu_percent, mem_used_bytes,
+             mem_total_bytes, app_mem_bytes, disk_used_bytes, disk_total_bytes, db_size_bytes,
+             active_visitors, requests, server_errors)
+         SELECT NOW() - age, 10, 1, 100, 200, 10, 100, 200, 10, 3, 5, 0
+         FROM unnest(ARRAY[INTERVAL '1 hour', INTERVAL '5 hours', INTERVAL '3 days']) AS age",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, _) = send(&app, get("/api/admin/stats", None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = send(&app, get("/api/admin/stats", Some(&member_session))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, body) = send(&app, get("/api/admin/stats", Some(&admin_session))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["points"].as_array().unwrap().len(), 2);
+    assert_eq!(body["points"][0]["visitors_max"], 3);
+
+    for range in ["7d", "30d"] {
+        let uri = format!("/api/admin/stats?range={range}");
+        let (status, body) = send(&app, get(&uri, Some(&admin_session))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["points"].as_array().unwrap().len(), 3);
+    }
+
+    let (status, _) = send(&app, get("/api/admin/stats?range=1y", Some(&admin_session))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

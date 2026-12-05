@@ -14,6 +14,7 @@ use tokio::sync::{RwLock, Semaphore};
 use crate::services::{
     generator::QuestionRecord,
     mail::{self, Mailer},
+    metrics::Activity,
     security::{LoginThrottle, RateLimiter},
 };
 
@@ -99,6 +100,8 @@ pub struct AppState {
     /// Email-sending requests per destination address, so one inbox cannot be flooded from many
     /// clients.
     pub email_address_limiter: Arc<RateLimiter>,
+    /// Visitor and request counts since the last metrics sample
+    pub activity: Arc<Activity>,
 }
 
 const EMAIL_WINDOW: Duration = Duration::from_secs(60 * 60);
@@ -118,6 +121,7 @@ impl AppState {
             registration_open: true,
             email_client_limiter: Arc::new(RateLimiter::new(EMAILS_PER_CLIENT, EMAIL_WINDOW)),
             email_address_limiter: Arc::new(RateLimiter::new(EMAILS_PER_ADDRESS, EMAIL_WINDOW)),
+            activity: Arc::default(),
         }
     }
 
