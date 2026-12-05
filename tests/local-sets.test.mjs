@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rtfToText } from "../static/rtf-text.mjs";
+import { parseQuestionCsv, decodeCsv } from "../static/csv-import.mjs";
 import { parseQuestionSets, splitAnswer, dedupeQuestions } from "../static/rtf-import.mjs";
 import {
   generateStandardSet, generateCustomSet, generateSets, validateCustom, availableTypeCounts, makeRandom,
@@ -150,4 +151,23 @@ test("datasets keep files, combine them without repeats and can be renamed or de
   await store.remove(set.id);
   assert.deepEqual(await store.list(), []);
   await assert.rejects(store.pool(set.id), /no longer on this device/u);
+});
+
+test("reads a pool CSV, with quoting, any column order and bad rows reported", () => {
+  const { questions, warnings } = parseQuestionCsv(
+    '﻿Type,Question,Answer,Reference\r\n' +
+    'quote,"Quote John 1:1, please.","""In the beginning""\nwas the Word",John 1:1\r\n' +
+    'General,Who?,Jesus [OR Christ],John 1:2\r\n' +
+    '\r\nBogus,Who?,Jesus,John 1:2\r\nGeneral,Who?,,John 1:2\r\nGeneral,Who?,Jesus,nowhere\r\n');
+  assert.deepEqual(questions, [
+    { question: "Quote John 1:1, please.", type: "Quote", reference: "John 1:1", answer: '"In the beginning"\nwas the Word' },
+    { question: "Who?", type: "General", reference: "John 1:2", answer: "Jesus (OR Christ)" },
+  ]);
+  assert.equal(warnings.length, 3);
+});
+
+test("rejects a CSV without the pool columns and decodes Excel's Windows-1252", () => {
+  assert.throws(() => parseQuestionCsv("a,b\n1,2\n"), /missing CSV column/);
+  assert.equal(decodeCsv(new Uint8Array([0x93, 0x48, 0x69, 0x94])), "“Hi”");
+  assert.equal(decodeCsv(new TextEncoder().encode("“Hi”")), "“Hi”");
 });
