@@ -10,7 +10,6 @@ use axum_extra::extract::cookie::CookieJar;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
-use crate::services::metrics;
 
 use super::common::{
     db_error, is_foreign_key_violation, is_unique_violation, require_csrf, require_user, Admin,
@@ -19,7 +18,7 @@ use super::common::{
 use crate::{
     models::{QuestionPool, Tier, User},
     services::{
-        accounts, audit, auth,
+        accounts, audit, auth, metrics,
         authz::{self, Actor, PoolAccess},
         generator, pool_types,
         security::ClientMeta,
