@@ -120,7 +120,7 @@ function renderPoolsTable(pools, container) {
   pools.forEach(p => {
     html += `<tr data-id="${p.id}" data-name="${escapeHtml(p.name)}">
       <td>${escapeHtml(p.name)}</td>
-      <td>${escapeHtml(p.tier_name)}</td>
+      <td>${escapeHtml(p.tier_name)}${p.api_public && p.tier_rank === 0 ? " · API" : ""}</td>
       <td>${escapeHtml(p.created_by_username || "Unknown / deleted user")}</td>
       <td>${escapeHtml(new Date(p.updated_at).toLocaleString())}</td>
       <td class="admin-actions">

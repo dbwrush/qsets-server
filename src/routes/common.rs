@@ -59,6 +59,10 @@ impl ApiError {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
 
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
     /// Extra top-level fields merged into the response body next to `error`.
     pub fn with_details(mut self, details: Value) -> Self {
         self.details = Some(details);

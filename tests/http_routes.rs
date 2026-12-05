@@ -2781,3 +2781,227 @@ async fn only_admins_can_read_server_stats(pool: PgPool) {
     let (status, _) = send(&app, get("/api/admin/stats?range=1y", Some(&admin_session))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+const MIXED_CSV: &str = "Question,Type,Reference,Answer\n\
+    G1,General,John 1:1,A\n\
+    G2,General,John 3:1,A\n\
+    C1,Context,John 3:2,A\n\
+    G3,General,Acts 2:1,A\n";
+
+async fn pool_with(pool: &PgPool, name: &str, tier_id: i32, csv: &str) -> i32 {
+    let id = create_pool(pool, name, tier_id).await;
+    sqlx::query("UPDATE question_pools SET csv_text = $1, api_public = TRUE WHERE id = $2")
+        .bind(csv)
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+/// A request as an outside site would send it: no cookies at all.
+fn outside(uri: &str) -> Request<Body> {
+    Request::builder().uri(uri).body(Body::empty()).unwrap()
+}
+
+fn asked(body: &Value) -> Vec<String> {
+    let mut names: Vec<String> = body["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["question"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+#[sqlx::test]
+async fn public_api_only_ever_shows_public_pools(pool: PgPool) {
+    let app = app(&pool);
+    let public = public_tier(&pool).await;
+    let restricted = create_tier(&pool, "regional", 1).await;
+    let private: i32 = sqlx::query_scalar("SELECT id FROM tiers WHERE rank = -1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let open = pool_with(&pool, "open", public, MIXED_CSV).await;
+    // Marked for the API but not public, and public but not marked.
+    let hidden = [
+        pool_with(&pool, "restricted", restricted, MIXED_CSV).await,
+        pool_with(&pool, "private", private, MIXED_CSV).await,
+        create_pool(&pool, "unmarked", public).await,
+        999_999,
+    ];
+    // Even an admin's session must not widen what the open API returns.
+    let admin = create_user(&pool, "admin", public, true, true).await;
+    let admin_session = session(&pool, admin).await;
+
+    let (status, body) = send(&app, get("/api/public/v1/pools", Some(&admin_session))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pool_names(&body), vec!["open"]);
+
+    for id in hidden {
+        for suffix in ["", "/questions"] {
+            let uri = format!("/api/public/v1/pools/{id}{suffix}");
+            let (status, body) = send(&app, get(&uri, Some(&admin_session))).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+            assert_eq!(body["error"], "Pool not found");
+        }
+    }
+
+    let response = app
+        .clone()
+        .oneshot(outside(&format!("/api/public/v1/pools/{open}")))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["access-control-allow-origin"], "*");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert!(!response.headers().contains_key("set-cookie"));
+}
+
+#[sqlx::test]
+async fn public_api_filters_random_questions(pool: PgPool) {
+    let app = app(&pool);
+    let public = public_tier(&pool).await;
+    let id = pool_with(&pool, "open", public, MIXED_CSV).await;
+    let base = format!("/api/public/v1/pools/{id}/questions");
+
+    let cases: [(&str, &[&str]); 6] = [
+        ("?count=20", &["C1", "G1", "G2", "G3"]),
+        ("?count=20&type=context", &["C1"]),
+        (
+            "?count=20&type=General,Context&book=john",
+            &["C1", "G1", "G2"],
+        ),
+        ("?count=20&book=John&chapters=3", &["C1", "G2"]),
+        ("?count=20&book=John&chapters=1-2", &["G1"]),
+        ("?count=20&type=Quote", &[]),
+    ];
+    for (query, expected) in cases {
+        let (status, body) = send(&app, outside(&format!("{base}{query}"))).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {body}");
+        assert_eq!(asked(&body), expected, "{query}");
+        assert_eq!(body["matching"], expected.len(), "{query}");
+    }
+
+    let (_, body) = send(&app, outside(&base)).await;
+    assert_eq!(asked(&body).len(), 1);
+    assert_eq!(body["matching"], 4);
+
+    for query in [
+        "?count=0",
+        "?count=21",
+        "?count=lots",
+        "?type=Trivia",
+        "?book=Genesis",
+        "?chapters=1",
+        "?book=John&chapters=4-1",
+        "?books=John",
+    ] {
+        let (status, body) = send(&app, outside(&format!("{base}{query}"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+        assert!(body["error"].is_string(), "{query}");
+    }
+}
+
+#[sqlx::test]
+async fn public_api_is_rate_limited_per_client(pool: PgPool) {
+    let app = app_with_proxy(&pool, true);
+    let from = |ip: &str| {
+        Request::builder()
+            .uri("/api/public/v1/pools")
+            .header("x-forwarded-for", ip)
+            .body(Body::empty())
+            .unwrap()
+    };
+    for _ in 0..60 {
+        let (status, _) = send(&app, from("192.0.2.1")).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let response = app.clone().oneshot(from("192.0.2.1")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()["retry-after"], "60");
+    assert_eq!(response.headers()["access-control-allow-origin"], "*");
+    let (status, _) = send(&app, from("192.0.2.2")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn pool_editors_choose_whether_the_public_api_offers_a_pool(pool: PgPool) {
+    let app = app(&pool);
+    let public = public_tier(&pool).await;
+    let owner = create_user(&pool, "owner", public, false, true).await;
+    let owner_session = session(&pool, owner).await;
+    let offered = || async {
+        let (_, body) = send(&app, outside("/api/public/v1/pools")).await;
+        pool_names(&body)
+    };
+    let body = |extra: Value| {
+        let mut body = json!({
+            "name": "mine", "tier_id": public,
+            "questions": [{"question": "Q", "type": "General", "reference": "John 1:1", "answer": "A"}],
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+
+    // Off unless asked for.
+    let (status, created) = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/api/pools/create",
+            Some(&owner_session),
+            body(json!({})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert!(offered().await.is_empty());
+
+    let uri = format!("/api/pools/{}/editor", created["id"]);
+    let mut version = created["updated_at"].clone();
+    // Turned on, kept by a save that does not mention it, then turned off.
+    for (extra, expected) in [
+        (json!({"api_public": true}), true),
+        (json!({}), true),
+        (json!({"api_public": false}), false),
+    ] {
+        let mut edit = body(extra);
+        edit["updated_at"] = version;
+        let (status, saved) = send(
+            &app,
+            json_request(Method::PUT, &uri, Some(&owner_session), edit),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        version = saved["updated_at"].clone();
+        assert_eq!(!offered().await.is_empty(), expected);
+        let (_, editor) = send(&app, get(&uri, Some(&owner_session))).await;
+        assert_eq!(editor["api_public"], expected);
+    }
+
+    // The upload form's checkbox.
+    for (name, ticked) in [("plain", false), ("shared", true)] {
+        let mut upload = multipart_file(SAMPLE_CSV);
+        let mut fields = vec![("name", name.to_string()), ("tier_id", public.to_string())];
+        if ticked {
+            fields.push(("api_public", "true".to_string()));
+        }
+        for (field, value) in fields {
+            upload = format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n{upload}"
+            );
+        }
+        let (status, response) = send(
+            &app,
+            multipart_request(Method::POST, "/api/pools", &owner_session, upload),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+    }
+    assert_eq!(offered().await, vec!["shared"]);
+}

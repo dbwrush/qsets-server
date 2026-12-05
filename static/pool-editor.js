@@ -315,6 +315,7 @@ $("poolEditor").addEventListener("submit", async event => {
       body: JSON.stringify({
         name: $("poolName").value, tier_id: Number($("poolTier").value), questions, updated_at: version,
         popup_message: $("poolPopup").value, print_message: $("poolPrint").value,
+        api_public: $("poolApi").checked,
       }),
     });
     id = String(data.id);
@@ -338,6 +339,7 @@ try {
     $("poolName").value = pool.name;
     $("poolPopup").value = pool.popup_message || "";
     $("poolPrint").value = pool.print_message || "";
+    $("poolApi").checked = pool.api_public === true;
     version = pool.updated_at;
     tiers = pool.tiers;
     rows.push(...pool.questions);

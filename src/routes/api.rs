@@ -92,7 +92,7 @@ async fn load_pool(state: &AppState, pool_id: i32) -> ApiResult<PoolAccess> {
 }
 
 /// Single gate for reading a pool: rejects pools above the caller's tier.
-async fn authorize_pool_access(
+pub(super) async fn authorize_pool_access(
     state: &AppState,
     actor: &Actor,
     pool_id: i32,
@@ -105,7 +105,7 @@ async fn authorize_pool_access(
 }
 
 /// The pool's parsed questions, from the cache when it holds this version of the pool.
-async fn parsed_pool(
+pub(super) async fn parsed_pool(
     state: &AppState,
     pool: &PoolAccess,
 ) -> ApiResult<Arc<Vec<generator::QuestionRecord>>> {
@@ -397,12 +397,13 @@ async fn pool_listing(state: &AppState, actor: &Actor, managed: bool) -> ApiResu
         popup_message: String,
         print_message: String,
         type_counts: serde_json::Value,
+        api_public: bool,
     }
 
     let pools = sqlx::query_as::<_, PoolRow>(
         "SELECT qp.id, qp.name, qp.tier_id, t.name AS tier_name, t.rank AS tier_rank,
                 qp.created_by, u.username AS created_by_username, qp.updated_at,
-                qp.popup_message, qp.print_message, qp.type_counts
+                qp.popup_message, qp.print_message, qp.type_counts, qp.api_public
          FROM question_pools qp
          JOIN tiers t ON qp.tier_id = t.id
          LEFT JOIN users u ON u.id = qp.created_by
@@ -433,6 +434,7 @@ async fn pool_listing(state: &AppState, actor: &Actor, managed: bool) -> ApiResu
                 "popup_message": p.popup_message,
                 "print_message": p.print_message,
                 "type_counts": p.type_counts,
+                "api_public": p.api_public,
                 "created_by": p.created_by,
                 "created_by_username": p.created_by_username,
                 "can_manage": authz::can_manage_pool(actor, p.created_by, p.tier_rank),
@@ -449,6 +451,7 @@ struct PoolForm {
     name: Option<String>,
     tier_id: Option<i32>,
     csv: Option<String>,
+    api_public: bool,
 }
 
 async fn read_pool_form(mut multipart: Multipart) -> ApiResult<PoolForm> {
@@ -467,6 +470,8 @@ async fn read_pool_form(mut multipart: Multipart) -> ApiResult<PoolForm> {
             "name" => form.name = Some(text),
             "tier_id" => form.tier_id = text.trim().parse().ok(),
             "file" => form.csv = Some(text),
+            // A checkbox: sent only when ticked.
+            "api_public" => form.api_public = text == "true",
             _ => {}
         }
     }
@@ -500,6 +505,8 @@ struct PoolEditorBody {
     popup_message: String,
     #[serde(default)]
     print_message: String,
+    /// Left as it was when an edit does not say.
+    api_public: Option<bool>,
 }
 
 const MAX_POPUP_MESSAGE_CHARS: usize = 2000;
@@ -570,6 +577,7 @@ async fn pool_editor(
             "id": pool.id, "name": pool.name, "tier_id": pool.tier_id,
             "updated_at": pool.updated_at, "questions": generator::parse_csv(&csv),
             "popup_message": pool.popup_message, "print_message": pool.print_message,
+            "api_public": pool.api_public,
             "tiers": tiers,
         })),
     )
@@ -628,8 +636,8 @@ async fn create_pool_online(
     let csv = validate_editor_body(&state, &actor, &body, None).await?;
     let (popup_message, print_message) = pool_messages(&body)?;
     let (id, updated_at): (i32, chrono::DateTime<chrono::Utc>) = sqlx::query_as(
-        "INSERT INTO question_pools (name, tier_id, csv_text, created_by, popup_message, print_message, type_counts)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, updated_at",
+        "INSERT INTO question_pools (name, tier_id, csv_text, created_by, popup_message, print_message, type_counts, api_public)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, updated_at",
     )
     .bind(body.name.trim())
     .bind(body.tier_id)
@@ -638,6 +646,7 @@ async fn create_pool_online(
     .bind(popup_message)
     .bind(print_message)
     .bind(pool_types::type_counts(&body.questions))
+    .bind(body.api_public.unwrap_or(false))
     .fetch_one(&state.pool)
     .await
     .map_err(pool_write_error)?;
@@ -648,7 +657,8 @@ async fn create_pool_online(
         "pool.created",
         "question_pool",
         id,
-        json!({"name": body.name.trim(), "tier_id": body.tier_id, "count": body.questions.len()}),
+        json!({"name": body.name.trim(), "tier_id": body.tier_id, "count": body.questions.len(),
+            "api_public": body.api_public.unwrap_or(false)}),
     )
     .await;
     ok(json!({"id": id, "updated_at": updated_at}))
@@ -674,6 +684,7 @@ async fn save_pool_editor(
     let updated_at: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
         "UPDATE question_pools SET name = $1, tier_id = $2, csv_text = $3,
              popup_message = $6, print_message = $7, type_counts = $8,
+             api_public = COALESCE($9, api_public),
              updated_at = GREATEST(clock_timestamp(), updated_at + INTERVAL '1 microsecond')
          WHERE id = $4 AND updated_at = $5 RETURNING updated_at",
     )
@@ -685,6 +696,7 @@ async fn save_pool_editor(
     .bind(popup_message)
     .bind(print_message)
     .bind(pool_types::type_counts(&body.questions))
+    .bind(body.api_public)
     .fetch_optional(&state.pool)
     .await
     .map_err(pool_write_error)?
@@ -699,7 +711,8 @@ async fn save_pool_editor(
         "pool.edited",
         "question_pool",
         id,
-        json!({"name": body.name.trim(), "tier_id": body.tier_id, "count": body.questions.len()}),
+        json!({"name": body.name.trim(), "tier_id": body.tier_id, "count": body.questions.len(),
+            "api_public": body.api_public.unwrap_or(pool.api_public)}),
     )
     .await;
     ok(json!({"id": id, "updated_at": updated_at}))
@@ -741,8 +754,8 @@ async fn upload_pool(
     let validation = validate_pool_csv(&csv)?;
 
     let pool = sqlx::query_as::<_, QuestionPool>(
-        "INSERT INTO question_pools (name, tier_id, csv_text, created_by, type_counts)
-            VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO question_pools (name, tier_id, csv_text, created_by, type_counts, api_public)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id, name, tier_id, csv_text, popup_message, print_message,
                       created_by, created_at, updated_at",
     )
@@ -751,6 +764,7 @@ async fn upload_pool(
     .bind(&csv)
     .bind(user_id)
     .bind(pool_types::type_counts_for_csv(&csv))
+    .bind(form.api_public)
     .fetch_one(&state.pool)
     .await
     .map_err(|error| {
@@ -770,7 +784,7 @@ async fn upload_pool(
         "pool.uploaded",
         "question_pool",
         pool.id,
-        json!({"name": pool.name, "tier_id": pool.tier_id}),
+        json!({"name": pool.name, "tier_id": pool.tier_id, "api_public": form.api_public}),
     )
     .await;
 
