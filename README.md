@@ -49,7 +49,7 @@ Rust/Axum + Askama web server for Nazarene Bible quizzing question pools with ti
   counts all distinct chapters available in the filtered pool, as in standard mode.
   Missing questions or an impossible chapter distribution produce an error rather
   than a shortened or relaxed set. Seeds, multiple sets, and exports work as usual.
-  Standard with Situation Questions remains the default mode on page load and Start over.
+  Standard w/ Situation remains the default mode on page load and Start over.
   Custom controls show requested versus available counts for the selected passages,
   highlight shortages, and disable Generate sets until the server confirms the
   counts and chapter distribution are feasible. Generation failures appear in a
