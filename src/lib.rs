@@ -3,8 +3,10 @@ pub mod routes;
 pub mod services;
 pub mod state;
 
+use std::net::SocketAddr;
+
 use axum::{
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::{header, HeaderName, HeaderValue},
     middleware::{self, Next},
     response::Response,
@@ -20,7 +22,7 @@ use tower_http::{
 
 use crate::{
     routes::{accounts, api, pages},
-    services::auth,
+    services::{auth, security},
     state::AppState,
 };
 
@@ -73,6 +75,36 @@ async fn slide_session(State(state): State<AppState>, request: Request, next: Ne
     response
 }
 
+/// Counts page and API requests for the admin stats graphs. Signed-in visitors are told apart by
+/// their session, anonymous ones by address and browser.
+async fn track_activity(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    // Asset fetches and monitoring are not people using the site.
+    if path.starts_with("/static/") || path == "/sw.js" || path == "/api/health" {
+        return next.run(request).await;
+    }
+
+    let jar = CookieJar::from_headers(request.headers());
+    let visitor = match auth::session_token(&jar) {
+        Some(token) => token.to_string(),
+        None => {
+            let peer = request
+                .extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(addr)| *addr);
+            let ip = security::resolve_client_ip(request.headers(), peer, state.trust_proxy);
+            let agent = security::user_agent(request.headers()).unwrap_or_default();
+            format!("{ip} {agent}")
+        }
+    };
+
+    let response = next.run(request).await;
+    state
+        .activity
+        .record(&visitor, response.status().is_server_error());
+    response
+}
+
 /// Static files are revalidated on every use rather than cached for a fixed time. `ServeDir`
 /// sends `Last-Modified` and answers conditional requests with an empty 304, so this stays fast,
 /// while an edit reaches browsers and Cloudflare straight away instead of after a default TTL
@@ -112,7 +144,8 @@ pub fn app(state: AppState, static_dir: &str) -> Router {
         .merge(pages::router(state.clone()))
         .merge(service_worker(static_dir))
         .nest("/static", static_files(static_dir))
-        .layer(middleware::from_fn_with_state(state, slide_session))
+        .layer(middleware::from_fn_with_state(state.clone(), slide_session))
+        .layer(middleware::from_fn_with_state(state, track_activity))
         .layer(security_header(
             header::CONTENT_SECURITY_POLICY,
             CONTENT_SECURITY_POLICY,

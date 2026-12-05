@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use qsets_server::{
-    services::{accounts, audit, auth, mail},
+    services::{accounts, audit, auth, mail, metrics},
     state::AppState,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -186,6 +186,7 @@ async fn main() {
         .with_mailer(mailer)
         .with_public_base_url(&public_base_url)
         .with_registration_open(registration_open);
+    tokio::spawn(metrics::run(state.pool.clone(), state.activity.clone()));
     let app = qsets_server::app(state, &static_dir);
 
     let addr: SocketAddr = bind_addr.parse().expect("invalid BIND_ADDR");
