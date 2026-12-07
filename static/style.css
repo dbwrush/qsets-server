@@ -1524,3 +1524,4 @@ button.editor-row-summary:hover { background: var(--accent-tint); }
 .stat-series-1 { color: var(--accent); }
 .stat-series-2 { color: var(--gold); }
 .stat-series-3 { color: var(--ok); }
+.login-skip { margin: 0 0 1.25rem; font-weight: 600; }

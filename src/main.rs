@@ -88,14 +88,19 @@ async fn main() {
         .map(|v| v != "false")
         .unwrap_or(true);
     let mailer: std::sync::Arc<dyn mail::Mailer> =
-        match mail::smtp_mailer_from_env().unwrap_or_else(|e| panic!("{e}")) {
-            Some(smtp) => std::sync::Arc::new(smtp),
-            None => {
-                tracing::warn!(
-                    "SMTP_HOST is not set: verification and reset emails are only written to \
-                     this log, so new accounts cannot confirm their address"
+        if let Some(api) = mail::api_mailer_from_env().unwrap_or_else(|e| panic!("{e}")) {
+            std::sync::Arc::new(api)
+        } else {
+            match mail::smtp_mailer_from_env().unwrap_or_else(|e| panic!("{e}")) {
+                Some(smtp) => std::sync::Arc::new(smtp),
+                None => {
+                    tracing::warn!(
+                    "No email provider is configured (MAIL_PROVIDER or SMTP_HOST): verification \
+                     and reset emails are only written to this log, so new accounts cannot \
+                     confirm their address"
                 );
-                mail::default_mailer()
+                    mail::default_mailer()
+                }
             }
         };
     let trust_proxy = std::env::var("TRUST_PROXY")
