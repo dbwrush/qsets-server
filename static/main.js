@@ -66,6 +66,7 @@ function showStep(id) {
 async function initializeGenerator() {
   document.getElementById("printSets")?.addEventListener("click", () => window.print());
   document.getElementById("downloadRTF")?.addEventListener("click", downloadRTF);
+  document.getElementById("downloadCSV")?.addEventListener("click", downloadCSV);
   document.getElementById("downloadJSON")?.addEventListener("click", downloadJSON);
   document.getElementById("showAnswers")?.addEventListener("change", toggleAnswers);
 
@@ -601,6 +602,12 @@ function buildQset(roundNames, sets) {
 function downloadRTF() {
   if (!generatedSets.length) { alert("Generate sets first."); return; }
   triggerDownload("qsets_generated.rtf", buildRtf(generatedRoundNames, generatedSets, generateSectionTag(lastSelectedBookFilters)), "application/rtf");
+}
+
+async function downloadCSV() {
+  if (!generatedSets.length) { alert("Generate sets first."); return; }
+  const { formatQuestionCsv } = await import("/static/csv-import.mjs?v=local-2");
+  triggerDownload("qsets_generated.csv", formatQuestionCsv(generatedSets), "text/csv;charset=utf-8");
 }
 
 function downloadJSON() {

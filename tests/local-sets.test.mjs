@@ -171,3 +171,18 @@ test("rejects a CSV without the pool columns and decodes Excel's Windows-1252", 
   assert.equal(decodeCsv(new Uint8Array([0x93, 0x48, 0x69, 0x94])), "“Hi”");
   assert.equal(decodeCsv(new TextEncoder().encode("“Hi”")), "“Hi”");
 });
+
+test("formatQuestionCsv writes the pool upload layout and reads back unchanged", async () => {
+  const { formatQuestionCsv } = await import("../static/csv-import.mjs");
+  const sets = [[
+    { question: 'Who said, "Come, follow me"?', type: "Situation", reference: "Matthew 4:19", answer: "Jesus" },
+    { question: "Line one\nline two", type: "General", reference: "John 1:1", answer: "Word, the" },
+  ], [
+    { question: "Third", type: "Verse", reference: "John 3:16", answer: "Loved" },
+  ]];
+  const text = formatQuestionCsv(sets);
+  assert.ok(text.startsWith("﻿Question,Type,Reference,Answer\r\n"));
+  const { questions, warnings } = parseQuestionCsv(text);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(questions, sets.flat());
+});

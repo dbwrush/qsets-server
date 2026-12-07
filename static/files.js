@@ -1,7 +1,7 @@
 // The "Your files" page: question set files are read and stored in this browser only.
 import { rtfToText } from "./rtf-text.mjs?v=local-1";
 import { parseQuestionSets, dedupeQuestions } from "./rtf-import.mjs?v=local-1";
-import { decodeCsv, parseQuestionCsv } from "./csv-import.mjs?v=local-1";
+import { decodeCsv, parseQuestionCsv } from "./csv-import.mjs?v=local-2";
 import { createStore } from "./local-store.mjs?v=local-1";
 
 const $ = id => document.getElementById(id);

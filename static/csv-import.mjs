@@ -66,3 +66,21 @@ export function parseQuestionCsv(text) {
   });
   return { questions, warnings };
 }
+
+function csvField(value) {
+  const text = String(value ?? "");
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+// The inverse of parseQuestionCsv: question sets as text in the pool upload layout, one row per
+// question, in set order. Rows are CRLF-separated and the text starts with a byte order mark so
+// Excel opens it as UTF-8.
+export function formatQuestionCsv(sets) {
+  const rows = [COLUMNS.map(name => name[0].toUpperCase() + name.slice(1)).join(",")];
+  for (const set of sets) {
+    for (const q of set) {
+      rows.push([q.question, q.type || q.qtype || "General", q.reference, q.answer].map(csvField).join(","));
+    }
+  }
+  return "\uFEFF" + rows.join("\r\n") + "\r\n";
+}
