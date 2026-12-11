@@ -356,7 +356,8 @@ function startEditUser(row) {
   const oldAdmin = row.dataset.admin === "true";
   const oldUpload = row.dataset.upload === "true";
 
-  usernameCell.innerHTML = `<input type="text" class="edit-username" aria-label="Username" value="${escapeHtml(oldUsername)}" />`;
+  usernameCell.innerHTML = `<input type="text" class="edit-username" aria-label="Username" value="${escapeHtml(oldUsername)}" />
+    <input type="password" class="edit-password" aria-label="New password" placeholder="New password (optional)" autocomplete="new-password" minlength="8" />`;
   emailCell.innerHTML = `<input type="email" class="edit-email" aria-label="Email" value="${escapeHtml(oldEmail)}" />`;
   tierCell.innerHTML = `<select class="edit-tier" aria-label="User tier">${tierOptionsHtml(allTiers.filter(t => t.rank >= 0), oldTierId)}</select>`;
   adminCell.innerHTML = `<input type="checkbox" class="edit-admin" aria-label="Admin" ${oldAdmin ? "checked" : ""} />`;
@@ -372,12 +373,15 @@ function startEditUser(row) {
     const tier_id = Number(row.querySelector(".edit-tier").value);
     const is_admin = row.querySelector(".edit-admin").checked;
     const can_upload_pools = row.querySelector(".edit-upload").checked;
+    // Left blank, the password is not changed.
+    const password = row.querySelector(".edit-password").value || null;
     try {
       await adminApi(`/api/admin/users/${id}`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username, email, password: null, tier_id, is_admin, can_upload_pools }),
+        body: JSON.stringify({ username, email, password, tier_id, is_admin, can_upload_pools }),
       });
+      if (password?.trim()) alert(`Password changed for ${username}.`);
       tabsLoaded.users = false;
       loadUsers();
     } catch (err) {

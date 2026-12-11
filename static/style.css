@@ -1125,6 +1125,7 @@ input[type="radio"]:checked::after { transform: scale(1); }
 .admin-panel { min-width: 0; }
 .admin-panel .data-table .admin-actions { min-width: 7rem; }
 .admin-panel .data-table input[type="text"], .admin-panel .data-table input[type="email"] { min-width: 9rem; }
+.admin-panel .data-table input.edit-password { display: block; min-width: 13rem; margin-top: 0.3rem; }
 .admin-panel .data-table select { min-width: 7rem; }
 #pools-table .data-table { min-width: 44rem; }
 #users-table .data-table { min-width: 46rem; }
