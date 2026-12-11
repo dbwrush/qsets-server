@@ -1661,5 +1661,8 @@ async fn server_stats(
     let points = metrics::history(&state.pool, range)
         .await
         .map_err(db_error("Failed to load server stats"))?;
-    ok(json!({"points": points}))
+    let summary = metrics::summary(&state.pool, range)
+        .await
+        .map_err(db_error("Failed to load server stats"))?;
+    ok(json!({"points": points, "summary": summary}))
 }

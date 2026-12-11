@@ -2782,6 +2782,52 @@ async fn only_admins_can_read_server_stats(pool: PgPool) {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+#[sqlx::test]
+async fn server_stats_summary_comes_from_every_sample(pool: PgPool) {
+    let app = app(&pool);
+    let public = public_tier(&pool).await;
+    let admin = create_user(&pool, "admin", public, true, true).await;
+    let admin_session = session(&pool, admin).await;
+
+    // Empty range: no summary, rather than a row of zeros.
+    let (status, body) = send(&app, get("/api/admin/stats", Some(&admin_session))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["summary"].is_null());
+
+    // One busy sample long before three idle ones. Averaging per slice would weight the busy
+    // sample as much as the three idle ones together; the summary must weigh every sample alike.
+    sqlx::query(
+        "INSERT INTO server_metrics (sampled_at, cpu_percent, app_cpu_percent, mem_used_bytes,
+             mem_total_bytes, app_mem_bytes, disk_used_bytes, disk_total_bytes, db_size_bytes,
+             active_visitors, requests, server_errors)
+         VALUES (NOW() - INTERVAL '5 hours', 40, 4, 400, 1000, 40, 100, 200, 10, 8, 10, 2),
+                (NOW() - INTERVAL '2 hours', 0, 0, 100, 1000, 10, 100, 200, 10, 0, 0, 0),
+                (NOW() - INTERVAL '2 hours' + INTERVAL '1 second', 0, 0, 100, 1000, 10, 100, 200, 10, 0, 0, 0),
+                (NOW() - INTERVAL '1 hour', 0, 0, 200, 1000, 20, 150, 200, 12, 0, 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (_, body) = send(&app, get("/api/admin/stats", Some(&admin_session))).await;
+    let summary = &body["summary"];
+    assert_eq!(summary["samples"], 4);
+    assert_eq!(summary["requests_avg"], 2.5);
+    assert_eq!(summary["requests_max"], 10);
+    assert_eq!(summary["requests_total"], 10);
+    assert_eq!(summary["server_errors_total"], 2);
+    assert_eq!(summary["visitors_avg"], 2.0);
+    assert_eq!(summary["visitors_max"], 8);
+    assert_eq!(summary["cpu_avg"], 10.0);
+    assert_eq!(summary["cpu_max"], 40.0);
+    assert_eq!(summary["mem_used_avg"], 200.0);
+    assert_eq!(summary["mem_used_max"], 400);
+    // "Now" is the newest sample, not an extreme.
+    assert_eq!(summary["mem_used_now"], 200);
+    assert_eq!(summary["disk_used_now"], 150);
+    assert_eq!(summary["db_size_now"], 12);
+}
+
 const MIXED_CSV: &str = "Question,Type,Reference,Answer\n\
     G1,General,John 1:1,A\n\
     G2,General,John 3:1,A\n\

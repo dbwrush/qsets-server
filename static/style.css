@@ -1516,6 +1516,8 @@ button.editor-row-summary:hover { background: var(--accent-tint); }
 .stat-card { margin: 0; padding: 0.9rem; border: 1px solid var(--rule); border-radius: var(--radius); min-width: 0; }
 .stat-card figcaption { font-weight: 600; }
 .stat-legend { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; margin: 0.35rem 0; padding: 0; list-style: none; font-size: 0.85rem; }
+.stat-legend li.stat-plain { color: var(--muted); }
+.stat-legend li.stat-plain::before { display: none; }
 .stat-legend li::before { content: ""; display: inline-block; width: 0.8em; height: 0.2em; margin-right: 0.35em; vertical-align: middle; background: currentColor; }
 .stat-top, .stat-axis { color: var(--muted); font-size: 0.75rem; }
 .stat-axis { display: flex; justify-content: space-between; }

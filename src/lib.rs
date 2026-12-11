@@ -80,7 +80,10 @@ async fn slide_session(State(state): State<AppState>, request: Request, next: Ne
 async fn track_activity(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     // Asset fetches and monitoring are not people using the site.
-    if path.starts_with("/static/") || path == "/sw.js" || path == "/api/health" {
+    if path.starts_with("/static/") || path == "/sw.js" || path == "/api/health"
+        // The stats page polls this every minute; counting it would make an open tab look like traffic.
+        || path == "/api/admin/stats"
+    {
         return next.run(request).await;
     }
 

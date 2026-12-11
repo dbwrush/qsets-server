@@ -13,7 +13,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use sqlx::PgPool;
-use sysinfo::{Disks, Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(60);
 const RETENTION_DAYS: i32 = 30;
@@ -107,22 +107,16 @@ impl Machine {
     }
 }
 
-/// `(used, total)` bytes of the filesystem holding the working directory.
+/// `(used, total)` bytes of the filesystem holding the working directory, counted the way `df`
+/// does: free space includes what is kept back for root, so "used" is not inflated by it.
 fn disk_usage() -> (i64, i64) {
     let here = std::env::current_dir().unwrap_or_else(|_| Path::new("/").to_path_buf());
-    let disks = Disks::new_with_refreshed_list();
-    disks
-        .list()
-        .iter()
-        .filter(|disk| here.starts_with(disk.mount_point()))
-        .max_by_key(|disk| disk.mount_point().as_os_str().len())
-        .map_or((0, 0), |disk| {
-            let total = disk.total_space();
-            (
-                bytes(total.saturating_sub(disk.available_space())),
-                bytes(total),
-            )
-        })
+    rustix::fs::statvfs(&here).map_or((0, 0), |stat| {
+        let unit = stat.f_frsize;
+        let total = stat.f_blocks.saturating_mul(unit);
+        let free = stat.f_bfree.saturating_mul(unit);
+        (bytes(total.saturating_sub(free)), bytes(total))
+    })
 }
 
 async fn store(pool: &PgPool, reading: Reading, activity: &Activity) -> Result<(), sqlx::Error> {
@@ -180,22 +174,29 @@ impl Range {
     }
 }
 
-/// The samples falling in one slice of time, summarised.
+/// The samples falling in one slice of time, summarised. Every figure is an average or a peak of
+/// the one-minute samples in the slice, never a total, so slices of different sizes (the range
+/// edges are usually partial) compare fairly. `server_errors` is the exception: a count.
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct Point {
+    /// The average time of the slice's samples, which is where its values belong on a time axis.
     pub at: DateTime<Utc>,
     pub cpu_avg: f64,
     pub cpu_max: f32,
     pub app_cpu_avg: f64,
-    pub mem_used_bytes: i64,
+    pub app_cpu_max: f32,
+    pub mem_used_avg: f64,
+    pub mem_used_max: i64,
     pub mem_total_bytes: i64,
-    pub app_mem_bytes: i64,
+    pub app_mem_avg: f64,
+    pub app_mem_max: i64,
     pub disk_used_bytes: i64,
     pub disk_total_bytes: i64,
     pub db_size_bytes: i64,
     pub visitors_avg: f64,
     pub visitors_max: i32,
-    pub requests: i64,
+    pub requests_avg: f64,
+    pub requests_max: i32,
     pub server_errors: i64,
 }
 
@@ -203,28 +204,92 @@ pub struct Point {
 pub async fn history(pool: &PgPool, range: Range) -> Result<Vec<Point>, sqlx::Error> {
     let (hours, bucket_seconds) = range.span();
     sqlx::query_as::<_, Point>(
-        "SELECT date_bin(make_interval(secs => $1), sampled_at, TIMESTAMPTZ '2000-01-01') AS at,
-                AVG(cpu_percent) AS cpu_avg,
+        "SELECT to_timestamp(AVG(EXTRACT(EPOCH FROM sampled_at))) AS at,
+                AVG(cpu_percent)::FLOAT8 AS cpu_avg,
                 MAX(cpu_percent) AS cpu_max,
-                AVG(app_cpu_percent) AS app_cpu_avg,
-                AVG(mem_used_bytes)::BIGINT AS mem_used_bytes,
+                AVG(app_cpu_percent)::FLOAT8 AS app_cpu_avg,
+                MAX(app_cpu_percent) AS app_cpu_max,
+                AVG(mem_used_bytes)::FLOAT8 AS mem_used_avg,
+                MAX(mem_used_bytes) AS mem_used_max,
                 MAX(mem_total_bytes) AS mem_total_bytes,
-                MAX(app_mem_bytes) AS app_mem_bytes,
+                AVG(app_mem_bytes)::FLOAT8 AS app_mem_avg,
+                MAX(app_mem_bytes) AS app_mem_max,
                 MAX(disk_used_bytes) AS disk_used_bytes,
                 MAX(disk_total_bytes) AS disk_total_bytes,
                 MAX(db_size_bytes) AS db_size_bytes,
                 AVG(active_visitors)::FLOAT8 AS visitors_avg,
                 MAX(active_visitors) AS visitors_max,
-                SUM(requests) AS requests,
-                SUM(server_errors) AS server_errors
+                AVG(requests)::FLOAT8 AS requests_avg,
+                MAX(requests) AS requests_max,
+                SUM(server_errors)::BIGINT AS server_errors
          FROM server_metrics
          WHERE sampled_at >= NOW() - make_interval(hours => $2)
-         GROUP BY 1
+         GROUP BY date_bin(make_interval(secs => $1), sampled_at, TIMESTAMPTZ '2000-01-01')
          ORDER BY 1",
     )
     .bind(f64::from(bucket_seconds))
     .bind(hours)
     .fetch_all(pool)
+    .await
+}
+
+/// Figures over every sample in the range, worked out from the samples themselves (an average of
+/// slice averages is wrong when slices hold different numbers of samples), plus the latest sample.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Summary {
+    pub samples: i64,
+    pub cpu_avg: f64,
+    pub cpu_max: f32,
+    pub app_cpu_avg: f64,
+    pub app_cpu_max: f32,
+    pub mem_used_avg: f64,
+    pub mem_used_max: i64,
+    pub app_mem_avg: f64,
+    pub app_mem_max: i64,
+    pub visitors_avg: f64,
+    pub visitors_max: i32,
+    pub requests_avg: f64,
+    pub requests_max: i32,
+    pub requests_total: i64,
+    pub server_errors_total: i64,
+    pub cpu_now: f32,
+    pub app_cpu_now: f32,
+    pub mem_used_now: i64,
+    pub app_mem_now: i64,
+    pub disk_used_now: i64,
+    pub disk_total_now: i64,
+    pub db_size_now: i64,
+    pub visitors_now: i32,
+}
+
+/// `None` when the range holds no samples.
+pub async fn summary(pool: &PgPool, range: Range) -> Result<Option<Summary>, sqlx::Error> {
+    let (hours, _) = range.span();
+    sqlx::query_as::<_, Summary>(
+        "SELECT a.*, l.* FROM (
+             SELECT COUNT(*) AS samples,
+                    AVG(cpu_percent)::FLOAT8 AS cpu_avg, MAX(cpu_percent) AS cpu_max,
+                    AVG(app_cpu_percent)::FLOAT8 AS app_cpu_avg, MAX(app_cpu_percent) AS app_cpu_max,
+                    AVG(mem_used_bytes)::FLOAT8 AS mem_used_avg, MAX(mem_used_bytes) AS mem_used_max,
+                    AVG(app_mem_bytes)::FLOAT8 AS app_mem_avg, MAX(app_mem_bytes) AS app_mem_max,
+                    AVG(active_visitors)::FLOAT8 AS visitors_avg, MAX(active_visitors) AS visitors_max,
+                    AVG(requests)::FLOAT8 AS requests_avg, MAX(requests) AS requests_max,
+                    SUM(requests)::BIGINT AS requests_total,
+                    SUM(server_errors)::BIGINT AS server_errors_total
+             FROM server_metrics
+             WHERE sampled_at >= NOW() - make_interval(hours => $1)
+         ) a,
+         LATERAL (
+             SELECT cpu_percent AS cpu_now, app_cpu_percent AS app_cpu_now,
+                    mem_used_bytes AS mem_used_now, app_mem_bytes AS app_mem_now,
+                    disk_used_bytes AS disk_used_now, disk_total_bytes AS disk_total_now,
+                    db_size_bytes AS db_size_now, active_visitors AS visitors_now
+             FROM server_metrics ORDER BY sampled_at DESC LIMIT 1
+         ) l
+         WHERE a.samples > 0",
+    )
+    .bind(hours)
+    .fetch_optional(pool)
     .await
 }
 
